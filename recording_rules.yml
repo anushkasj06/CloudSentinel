@@ -1,0 +1,116 @@
+# ============================================================
+# CloudSentinel - Recording Rules
+# Pre-computes expensive queries for faster dashboard loads.
+# ============================================================
+
+groups:
+
+  # ----------------------------------------------------------
+  # EC2 / Node Exporter Recording Rules
+  # ----------------------------------------------------------
+  - name: ec2_recording_rules
+    interval: 15s
+    rules:
+
+      # CPU usage percent per instance (1 - idle)
+      - record: job:node_cpu_usage:rate5m
+        expr: |
+          100 - (
+            avg by (instance, job) (
+              rate(node_cpu_seconds_total{mode="idle"}[5m])
+            ) * 100
+          )
+
+      # Memory usage percent
+      - record: job:node_memory_usage:percent
+        expr: |
+          100 * (
+            1 - (
+              node_memory_MemAvailable_bytes /
+              node_memory_MemTotal_bytes
+            )
+          )
+
+      # Disk usage percent per device
+      - record: job:node_disk_usage:percent
+        expr: |
+          100 - (
+            node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"} /
+            node_filesystem_size_bytes{fstype!~"tmpfs|overlay"}
+          ) * 100
+
+      # Network receive rate (bytes/sec)
+      - record: job:node_network_receive:rate5m
+        expr: |
+          rate(node_network_receive_bytes_total{device!="lo"}[5m])
+
+      # Network transmit rate (bytes/sec)
+      - record: job:node_network_transmit:rate5m
+        expr: |
+          rate(node_network_transmit_bytes_total{device!="lo"}[5m])
+
+  # ----------------------------------------------------------
+  # Application (Spring Boot) Recording Rules
+  # ----------------------------------------------------------
+  - name: app_recording_rules
+    interval: 15s
+    rules:
+
+      # HTTP request rate per endpoint
+      - record: job:http_requests:rate5m
+        expr: |
+          rate(http_server_requests_seconds_count[5m])
+
+      # HTTP error rate (4xx + 5xx)
+      - record: job:http_errors:rate5m
+        expr: |
+          rate(http_server_requests_seconds_count{status=~"4..|5.."}[5m])
+
+      # HTTP error ratio
+      - record: job:http_error_ratio:rate5m
+        expr: |
+          job:http_errors:rate5m / job:http_requests:rate5m
+
+      # P95 request latency
+      - record: job:http_request_duration_p95:rate5m
+        expr: |
+          histogram_quantile(
+            0.95,
+            rate(http_server_requests_seconds_bucket[5m])
+          )
+
+      # P99 request latency
+      - record: job:http_request_duration_p99:rate5m
+        expr: |
+          histogram_quantile(
+            0.99,
+            rate(http_server_requests_seconds_bucket[5m])
+          )
+
+  # ----------------------------------------------------------
+  # Lambda Recording Rules (from custom exporter)
+  # ----------------------------------------------------------
+  - name: lambda_recording_rules
+    interval: 60s
+    rules:
+
+      # Lambda invocation rate
+      - record: job:lambda_invocations:rate5m
+        expr: |
+          rate(lambda_invocations_total[5m])
+
+      # Lambda error rate
+      - record: job:lambda_errors:rate5m
+        expr: |
+          rate(lambda_errors_total[5m])
+
+      # Lambda error ratio
+      - record: job:lambda_error_ratio:rate5m
+        expr: |
+          job:lambda_errors:rate5m / job:lambda_invocations:rate5m
+
+      # Lambda average duration (ms)
+      - record: job:lambda_duration_avg:rate5m
+        expr: |
+          rate(lambda_duration_milliseconds_sum[5m]) /
+          rate(lambda_duration_milliseconds_count[5m])

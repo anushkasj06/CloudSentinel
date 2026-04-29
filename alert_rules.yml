@@ -1,0 +1,158 @@
+# ============================================================
+# CloudSentinel - Alerting Rules
+# Defines thresholds for infrastructure and application SLIs.
+# Alerts fire to Alertmanager → SNS → Lambda auto-remediation.
+# ============================================================
+
+groups:
+
+  # ----------------------------------------------------------
+  # EC2 / Infrastructure Alerts
+  # ----------------------------------------------------------
+  - name: ec2_alerts
+    rules:
+
+      - alert: HighCPUUsage
+        expr: job:node_cpu_usage:rate5m > 85
+        for: 5m
+        labels:
+          severity: warning
+          team: sre
+        annotations:
+          summary: "High CPU on {{ $labels.instance }}"
+          description: >
+            CPU usage on {{ $labels.instance }} has been above 85%
+            for more than 5 minutes. Current value: {{ $value | printf "%.1f" }}%.
+          runbook: "https://github.com/anushkasj06/CloudSentinel-AWS-Monitoring/blob/main/runbooks/alert_triage.md#high-cpu"
+
+      - alert: CriticalCPUUsage
+        expr: job:node_cpu_usage:rate5m > 95
+        for: 2m
+        labels:
+          severity: critical
+          team: sre
+        annotations:
+          summary: "CRITICAL CPU on {{ $labels.instance }}"
+          description: >
+            CPU usage on {{ $labels.instance }} is above 95% for 2+ minutes.
+            Immediate action required. Current: {{ $value | printf "%.1f" }}%.
+          runbook: "https://github.com/anushkasj06/CloudSentinel-AWS-Monitoring/blob/main/runbooks/alert_triage.md#critical-cpu"
+
+      - alert: HighMemoryUsage
+        expr: job:node_memory_usage:percent > 85
+        for: 5m
+        labels:
+          severity: warning
+          team: sre
+        annotations:
+          summary: "High memory on {{ $labels.instance }}"
+          description: >
+            Memory usage on {{ $labels.instance }} is above 85%.
+            Current: {{ $value | printf "%.1f" }}%.
+
+      - alert: DiskSpaceWarning
+        expr: job:node_disk_usage:percent > 75
+        for: 10m
+        labels:
+          severity: warning
+          team: sre
+        annotations:
+          summary: "Disk space warning on {{ $labels.instance }}"
+          description: >
+            Disk usage on {{ $labels.instance }} ({{ $labels.mountpoint }})
+            is {{ $value | printf "%.1f" }}%. Consider cleanup or expansion.
+          runbook: "https://github.com/anushkasj06/CloudSentinel-AWS-Monitoring/blob/main/runbooks/alert_triage.md#disk-pressure"
+
+      - alert: DiskSpaceCritical
+        expr: job:node_disk_usage:percent > 90
+        for: 5m
+        labels:
+          severity: critical
+          team: sre
+        annotations:
+          summary: "CRITICAL disk on {{ $labels.instance }}"
+          description: >
+            Disk at {{ $value | printf "%.1f" }}% on {{ $labels.instance }}.
+            Auto-remediation triggered. Manual review required.
+
+      - alert: InstanceDown
+        expr: up{job="ec2_node_exporter"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          team: sre
+        annotations:
+          summary: "EC2 instance {{ $labels.instance }} is DOWN"
+          description: >
+            node_exporter on {{ $labels.instance }} has been unreachable
+            for more than 2 minutes.
+
+  # ----------------------------------------------------------
+  # Application (Spring Boot) Alerts
+  # ----------------------------------------------------------
+  - name: app_alerts
+    rules:
+
+      - alert: HighErrorRate
+        expr: job:http_error_ratio:rate5m > 0.05
+        for: 5m
+        labels:
+          severity: warning
+          team: sre
+        annotations:
+          summary: "High HTTP error rate on {{ $labels.instance }}"
+          description: >
+            Error rate is {{ $value | printf "%.2f" }} (>5%) over the last 5m.
+            Check application logs for root cause.
+
+      - alert: HighLatencyP95
+        expr: job:http_request_duration_p95:rate5m > 2
+        for: 5m
+        labels:
+          severity: warning
+          team: sre
+        annotations:
+          summary: "P95 latency > 2s on {{ $labels.instance }}"
+          description: >
+            95th percentile latency is {{ $value | printf "%.2f" }}s.
+            SLO breach risk. Investigate slow endpoints.
+
+      - alert: ServiceDown
+        expr: up{job="spring_boot_app"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: sre
+        annotations:
+          summary: "Application {{ $labels.instance }} is DOWN"
+          description: "Spring Boot app unreachable for more than 1 minute."
+
+  # ----------------------------------------------------------
+  # Lambda Alerts
+  # ----------------------------------------------------------
+  - name: lambda_alerts
+    rules:
+
+      - alert: LambdaHighErrorRate
+        expr: job:lambda_error_ratio:rate5m > 0.10
+        for: 5m
+        labels:
+          severity: warning
+          team: sre
+        annotations:
+          summary: "Lambda {{ $labels.function_name }} error rate > 10%"
+          description: >
+            Lambda function {{ $labels.function_name }} has a {{ $value | printf "%.2f" }}
+            error ratio over the last 5 minutes.
+
+      - alert: LambdaThrottling
+        expr: rate(lambda_throttles_total[5m]) > 5
+        for: 3m
+        labels:
+          severity: warning
+          team: sre
+        annotations:
+          summary: "Lambda throttling detected"
+          description: >
+            {{ $labels.function_name }} is being throttled.
+            Consider requesting a concurrency limit increase.

@@ -1,0 +1,136 @@
+# ============================================================
+# CloudSentinel - Prometheus Configuration
+# Scrapes metrics from EC2 (node_exporter), RDS (CloudWatch
+# Exporter), Lambda (custom exporter), and the app itself.
+# ============================================================
+
+global:
+  scrape_interval:     15s   # How often to scrape targets
+  evaluation_interval: 15s   # How often to evaluate rules
+  scrape_timeout:      10s
+
+  # Attach labels to all time series produced by this instance
+  external_labels:
+    monitor: 'cloudsentinel'
+    environment: 'production'
+
+# ============================================================
+# Alertmanager Configuration
+# ============================================================
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            - 'alertmanager:9093'
+
+# ============================================================
+# Rule Files (recording rules + alerting rules)
+# ============================================================
+rule_files:
+  - "rules/recording_rules.yml"
+  - "rules/alert_rules.yml"
+
+# ============================================================
+# Scrape Configurations
+# ============================================================
+scrape_configs:
+
+  # ----------------------------------------------------------
+  # Prometheus self-monitoring
+  # ----------------------------------------------------------
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+        labels:
+          service: 'prometheus'
+
+  # ----------------------------------------------------------
+  # EC2 Instances via Node Exporter
+  # node_exporter must be running on each EC2 instance (port 9100)
+  # Install: https://github.com/prometheus/node_exporter
+  # ----------------------------------------------------------
+  - job_name: 'ec2_node_exporter'
+    scrape_interval: 15s
+    static_configs:
+      - targets:
+          - '10.0.1.10:9100'   # Replace with your EC2 private IPs
+          - '10.0.1.11:9100'
+          - '10.0.1.12:9100'
+        labels:
+          service: 'ec2'
+          region: 'us-east-1'
+
+    # EC2 SD (Service Discovery) — auto-discovers EC2 instances
+    # Uncomment below and remove static_configs to use EC2 SD
+    # ec2_sd_configs:
+    #   - region: us-east-1
+    #     port: 9100
+    #     filters:
+    #       - name: "tag:Environment"
+    #         values: ["production"]
+    # relabel_configs:
+    #   - source_labels: [__meta_ec2_tag_Name]
+    #     target_label: instance_name
+    #   - source_labels: [__meta_ec2_instance_id]
+    #     target_label: instance_id
+
+  # ----------------------------------------------------------
+  # RDS via CloudWatch Exporter
+  # https://github.com/prometheus/cloudwatch_exporter
+  # Exposes RDS CloudWatch metrics as Prometheus metrics
+  # ----------------------------------------------------------
+  - job_name: 'rds_cloudwatch_exporter'
+    scrape_interval: 60s   # CloudWatch metrics update every 60s
+    static_configs:
+      - targets: ['cloudwatch-exporter:9106']
+        labels:
+          service: 'rds'
+          db_engine: 'mysql'
+
+  # ----------------------------------------------------------
+  # Lambda via Custom Exporter
+  # See scripts/lambda_exporter.py for implementation
+  # Exposes invocations, errors, duration, throttles
+  # ----------------------------------------------------------
+  - job_name: 'lambda_custom_exporter'
+    scrape_interval: 60s
+    static_configs:
+      - targets: ['lambda-exporter:9200']
+        labels:
+          service: 'lambda'
+          region: 'us-east-1'
+
+  # ----------------------------------------------------------
+  # Spring Boot Application (Actuator + Micrometer)
+  # Exposes JVM, HTTP request, and custom app metrics
+  # ----------------------------------------------------------
+  - job_name: 'spring_boot_app'
+    metrics_path: '/actuator/prometheus'
+    scrape_interval: 15s
+    static_configs:
+      - targets:
+          - '10.0.1.10:8080'
+          - '10.0.1.11:8080'
+        labels:
+          service: 'booking-app'
+          language: 'java'
+
+  # ----------------------------------------------------------
+  # Blackbox Exporter — HTTP endpoint probing
+  # Checks if endpoints are UP and measures response time
+  # ----------------------------------------------------------
+  - job_name: 'blackbox_http'
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets:
+          - https://your-app-domain.com/health
+          - https://your-app-domain.com/api/status
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
